@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 7 * * *"
+
+permissions:
+  contents: read
+
+env:
+  SPEC_TAG: v5.1.1
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported pair, and a recent one.
+          - { elixir: "1.14", otp: "25" }
+          - { elixir: "1.18", otp: "27", main: true }
+    env:
+      MIX_ENV: test
+      PAYROLL_SPEC_VECTORS_DIR: ${{ github.workspace }}/spec/vectors
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: amacgregor/lean-payroll-ca
+          ref: ${{ env.SPEC_TAG }}
+          path: spec
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+      - run: mix deps.get
+      - name: The pinned commit is the tag's commit
+        if: matrix.main
+        run: test "$(git -C spec rev-parse HEAD)" = "$(python3 -c "import json; print(json.load(open('spec-lock.json'))['commit'])")"
+      - name: Generated amounts and the field reference are up to date
+        if: matrix.main
+        run: |
+          python3 scripts/sync_spec.py spec
+          python3 scripts/field_reference.py spec
+          mix format
+          git diff --exit-code
+      - if: matrix.main
+        run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+      - name: The package and its documentation build
+        if: matrix.main
+        run: |
+          MIX_ENV=dev mix docs --warnings-as-errors
+          MIX_ENV=dev mix hex.build
+
+  # Random requests against the Lean oracle. Building the oracle takes a few minutes, so this runs each night.
+  differential:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: amacgregor/lean-payroll-ca
+          ref: ${{ env.SPEC_TAG }}
+          path: spec
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18"
+          otp-version: "27"
+      - name: Build the oracle
+        working-directory: spec
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/elan-init.sh" https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          "$HOME/.elan/bin/lake" build oracle
+      - run: mix deps.get
+      - run: mix test --only oracle
+        env:
+          PAYROLL_SPEC_VECTORS_DIR: ${{ github.workspace }}/spec/vectors
+          PAYROLL_ORACLE: ${{ github.workspace }}/spec/.lake/build/bin/oracle
+          PAYROLL_DIFF_CASES: 100000
+          PAYROLL_DIFF_SEED: ${{ github.run_number }}
