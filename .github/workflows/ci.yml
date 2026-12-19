@@ -15,14 +15,14 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # The oldest supported pair, and a recent one.
-          - { elixir: "1.14", otp: "25" }
-          - { elixir: "1.18", otp: "27", main: true }
+          # The oldest supported pair, and a recent one. Erlang 25 has no build for the newest Ubuntu.
+          - { elixir: "1.14", otp: "25", os: ubuntu-22.04 }
+          - { elixir: "1.18", otp: "27", os: ubuntu-latest, main: true }
     env:
       MIX_ENV: test
       PAYROLL_SPEC_VECTORS_DIR: ${{ github.workspace }}/spec/vectors
