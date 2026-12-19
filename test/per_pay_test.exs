@@ -35,7 +35,7 @@ defmodule PayrollCa.PerPayTest do
   end
 
   test "the 12 files have every per-pay case" do
-    assert @files |> Enum.map(&Vectors.count/1) |> Enum.sum() == 6845
+    assert @files |> Enum.map(&Vectors.count/1) |> Enum.sum() == 6941
   end
 
   test "errors.jsonl" do

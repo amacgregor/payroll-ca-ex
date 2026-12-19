@@ -1,6 +1,11 @@
-# payroll_ca
+# Canadian payroll deductions in Elixir
 
-Canadian payroll deductions in Elixir. You give it one pay. It tells you what to withhold and what the employer owes.
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/amacgregor/payroll-ca-ex/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amacgregor/payroll-ca-ex/actions/workflows/ci.yml)
+[![Hex](https://img.shields.io/hexpm/v/payroll_ca.svg)](https://hex.pm/packages/payroll_ca)
+[![HexDocs](https://img.shields.io/badge/hex-docs-blue.svg)](https://payroll-ca.hexdocs.pm)
+
+You give `payroll_ca` one pay. It tells you what to withhold and what the employer owes.
 After the year, it fills in the T4 and RL-1 slips.
 
 It follows the published formulas of the Canada Revenue Agency (guide T4127) and Revenu Québec (guide TP-1015.F).
@@ -75,7 +80,7 @@ come from you, such as which benefits are taxable and how many pays the year has
 
 The rules were first written in Lean 4, in [lean-payroll-ca](https://github.com/amacgregor/lean-payroll-ca). That project
 proves properties of the rules and checks them against the governments' calculators. This library is a port of its
-`specVersion` 5.1.1, which is tag `v5.1.1`. The Rust port is [payroll-ca](https://crates.io/crates/payroll-ca), and the
+`specVersion` 5.1.2, which is tag `v5.1.2`. The Rust port is [payroll-ca](https://crates.io/crates/payroll-ca), and the
 two use the same field names.
 
 The published formulas decide every amount. Each agency also has a calculator, and the calculators sometimes return
@@ -89,7 +94,7 @@ The test cases live in lean-payroll-ca, not in this package. Point the tests at 
 PAYROLL_SPEC_VECTORS_DIR=$PWD/../lean-payroll-ca/vectors mix test
 ```
 
-That folder is the default, so a checkout beside this one needs no setting. The tests run 9,523 cases and have to match
+That folder is the default, so a checkout beside this one needs no setting. The tests run 9,619 cases and have to match
 every amount. They also check that each of 289 bad requests is refused.
 
 A second test compares random requests with the Lean oracle. Build the oracle in lean-payroll-ca with

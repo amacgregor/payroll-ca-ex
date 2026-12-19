@@ -13,7 +13,8 @@ defmodule PayrollCa.Test.Oracle do
   `command` is `nil` for the per-pay oracle, which takes no argument.
   """
   def run(command, requests) do
-    file = Path.join(System.tmp_dir!(), "payroll-ca-oracle-#{System.unique_integer([:positive])}.jsonl")
+    # The process id keeps two test runs at the same time apart.
+    file = Path.join(System.tmp_dir!(), "payroll-ca-oracle-#{System.pid()}-#{System.unique_integer([:positive])}.jsonl")
     File.write!(file, Enum.map(requests, &[Jason.encode!(&1), "\n"]))
 
     try do

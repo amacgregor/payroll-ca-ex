@@ -2,7 +2,7 @@ defmodule PayrollCa.Data.Amounts do
   @moduledoc false
   # Written by scripts/sync_spec.py from vectors/amounts.json of lean-payroll-ca. Do not edit.
 
-  @spec_version "5.1.1"
+  @spec_version "5.1.2"
   @amounts %{
     workers_comp: [
       %{
@@ -71,7 +71,7 @@ defmodule PayrollCa.Data.Amounts do
       }
     ],
     territorial_rate: 200,
-    spec_version: "5.1.1",
+    spec_version: "5.1.2",
     payroll_taxes: [
       %{
         year: 2_024,

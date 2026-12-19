@@ -36,6 +36,7 @@ defmodule PayrollCa.PerPayDifferentialTest do
 
   @provinces ~w(AB BC MB NB NL NS NT NU ON PE QC SK YT)
   @editions ~w(2024-01 2025-01 2025-07 2026-01 2026-07 2027-01)
+  @periods [52, 26, 24, 12, 53, 27, 13, 1, 366]
 
   # Fields that any request can have.
   @any ~w(TC TCP F U1 F2 L HD F1 K3 K3P FUND FUNDP PIYTD D D2 D1 IEYTD PI IE CASH GROSS PTPAY DT D2T WCBPAY WCBYTD WCBMAX HSFPAY)
@@ -52,11 +53,133 @@ defmodule PayrollCa.PerPayDifferentialTest do
 
   defp maybe(j, percent, fun), do: if(chance(percent), do: fun.(j), else: j)
 
-  defp request do
-    province = pick(@provinces)
+  # A request. Most are put in order, so that the oracle accepts them and there are amounts to compare. One in ten
+  # stays as it came, which is mostly a request that both sides must refuse.
+  defp request(amounts) do
+    j = draft()
+
+    if chance(10) do
+      j
+    else
+      j = if chance(8), do: aim(j, amounts), else: j
+      put_in_order(j)
+    end
+  end
+
+  # `top`, or a little less.
+  defp near(top) do
+    less = if chance(50), do: below(3), else: below(30_000)
+    max(top - less, 0)
+  end
+
+  # A request within a cent or so of a place where the rules change. Random amounts almost never get there.
+  defp aim(j, amounts) do
+    %{"edition" => edition, "province" => province} = j
+    a = Enum.find(amounts["editions"], &(&1["edition"] == edition))
+    qc = province == "QC"
+    p = pick(@periods)
+
+    case below(6) do
+      # Quebec's flat 7% on a lump sum: the year's pay and the lump sum together, at the basic amount.
+      kind when kind in [0, 1] ->
+        basic = a["quebec"]["basicAmount"]
+        year = below(div(basic * 9, 10))
+        off = pick([0, 1, 2, 2])
+        new = %{"edition" => edition, "province" => "QC", "P" => p}
+
+        if kind == 0 do
+          # The projected year is P × G / n, rounded half up.
+          n = 1 + below(p)
+          so_far = div(year * n, p)
+          projected = div(2 * p * so_far + n, 2 * n)
+          now = below(so_far + 1)
+          before = so_far - now
+          Map.merge(new, %{"option2" => true, "n" => n, "I" => now, "IYTD" => before, "PIYTD" => before, "B" => basic - 1 + off - projected})
+        else
+          Map.merge(new, %{"I" => div(year, p), "B" => basic - 1 + off - div(year, p) * p})
+        end
+
+      # The yearly maximum of CPP or QPP.
+      2 ->
+        Map.put(j, "D", near(if(qc, do: a["quebec"]["qppMaxTotal"], else: a["cpp"]["maxTotal"])))
+
+      # The second contribution: its maximum, and the earnings where it starts.
+      3 ->
+        d2 = near(a["cpp"]["max2"])
+        start = a["cpp"]["ympe"] + below(3)
+        pay = j["I"] || j["G"] || 0
+        j = Map.delete(j, "PI")
+        j = if chance(50), do: Map.put(j, "D2", d2), else: j
+        Map.put(j, "PIYTD", max(start - pay - 1, 0))
+
+      # The yearly maximums of EI and QPIP.
+      4 ->
+        j = Map.put(j, "D1", near(if(qc, do: a["quebec"]["eiMaxPremium"], else: a["ei"]["maxPremium"])))
+        if qc, do: Map.put(j, "QPIPYTD", near(a["quebec"]["qpipMaxPremium"])), else: j
+
+      # The edge of a tax bracket. With no CPP, the annual income is P × I, less the annual deductions.
+      5 ->
+        own = if qc, do: a["quebec"]["brackets"], else: a["provinces"][province]["brackets"]
+        brackets = if chance(50), do: a["fed"]["brackets"], else: own
+        edge = Enum.at(brackets, 1 + below(length(brackets) - 1))["threshold"]
+        pay = div(edge, p) + 2 + below(1_000)
+        less = p * pay - edge + 1 - below(3)
+        new = %{"edition" => edition, "province" => province, "P" => p, "I" => pay, "CPPX" => true, "HD" => less}
+        if qc, do: Map.put(new, "QJ", less), else: new
+    end
+  end
+
+  defp cap(j, k, top), do: if(j[k], do: Map.put(j, k, min(j[k], top)), else: j)
+  defp at_least(j, k, low), do: if(j[k], do: Map.put(j, k, max(j[k], low)), else: j)
+  defp out(j, true, ks), do: Map.drop(j, ks)
+  defp out(j, false, _ks), do: j
+
+  # Adds `k` if it is needed and not there.
+  defp need(j, needed, k, value), do: if(needed and not Map.has_key?(j, k), do: Map.put(j, k, value.()), else: j)
+
+  # Adds what a field needs and takes out what has no place, by the rules that the oracle refuses a request by.
+  defp put_in_order(j) do
+    qc = j["province"] == "QC"
+    form = Map.has_key?(j, "G")
+    varies = Map.has_key?(j, "option2")
+    lump = Enum.find(["B", "RETRO"], &Map.has_key?(j, &1))
+    pay = j["I"] || j["G"] || 0
+    {only_varies, varies_or_form} = Enum.split(@varies, 8)
+
+    j = if form, do: j |> at_least("I1", 1) |> cap("N", 366), else: Map.drop(j, @form)
+    j = at_least(j, "GROSS1", j["PI1"] || j["I1"] || 0)
+    j = j |> out(not varies, only_varies) |> out(not varies and not form, varies_or_form ++ ["COM", "COMPCT"])
+    j = if j["P"], do: j |> at_least("n", 1) |> cap("n", j["P"]) |> at_least("PR", 1) |> cap("PR", j["P"]), else: j
+    j = at_least(j, "NTOTAL", j["n"] || 0)
+
+    j =
+      if lump do
+        j = j |> at_least(lump, 100) |> at_least("RETRON", 1)
+        cap(j, "F3", div(j[lump], 4))
+      else
+        j |> Map.drop(~w(F3 PR G1 QF1 H1 CSA1)) |> out(not varies, ~w(B1 F4 F5BYTD))
+      end
+
+    j = cap(j, "F4", j["B1"] || 0)
+    alone = lump != nil and pay + (j["PI"] || 0) + (j["IE"] || 0) == 0 and not varies
+    j = j |> need(alone, "LASTI", &money/0) |> out(not alone, ["LASTI"])
+    j = j |> out(lump != nil or varies, ["formulaClaims"]) |> out(not qc, ~w(IP QI QPIPX COM COMPCT))
+    j = j |> cap("COM", j["QI"] || pay) |> cap("COMPCT", 10_000) |> cap("PM", 12) |> cap("ER", 14_000)
+
+    j
+    |> at_least("GROSS", j["PI"] || pay)
+    |> need(Map.has_key?(j, "DT") or Map.has_key?(j, "D2T"), "IEYTD", &money/0)
+    |> need(Enum.any?(~w(WCBPAY WCBYTD WCBMAX), &Map.has_key?(j, &1)), "WCBRATE", fn -> below(9_000) end)
+    |> need(Map.has_key?(j, "HSFPAY"), "HSFPAYROLL", fn -> below(900_000_000_000) end)
+    |> out(String.slice(j["edition"], 0, 4) not in ["2026", "2027"], ["HSFEXEMPT"])
+  end
+
+  defp draft do
+    # One request in four is for Quebec, which has the most rules of its own.
+    province = if chance(20), do: "QC", else: pick(@provinces)
     qc = province == "QC"
     j = %{"edition" => pick(@editions), "province" => province}
-    p = pick([52, 26, 24, 12, 53, 27, 13, 1, 366])
+    p = pick(@periods)
     kind = below(10)
     lump = kind in [1, 2, 5, 7]
     varies = kind in [3, 7]
@@ -144,7 +267,8 @@ defmodule PayrollCa.PerPayDifferentialTest do
     cases = Oracle.cases()
     seed = Oracle.seed()
     Process.put(:rng, seed)
-    requests = for _ <- 1..cases, do: request()
+    amounts = PayrollCa.Test.Vectors.read_json("amounts.json")
+    requests = for _ <- 1..cases, do: request(amounts)
     answers = Oracle.run(nil, requests)
     assert length(answers) == length(requests), "the oracle did not answer every request"
 
@@ -175,12 +299,15 @@ defmodule PayrollCa.PerPayDifferentialTest do
         end
       end)
 
+    quebec =
+      Enum.count(Enum.zip(requests, answers), fn {r, a} -> r["province"] == "QC" and Map.has_key?(r, "option2") and not Map.has_key?(a, "error") end)
+
     IO.puts(
-      "#{cases} requests with seed #{seed}: #{accepted} accepted, #{by_library + by_adapter} refused by both " <>
+      "#{cases} requests with seed #{seed}: #{accepted} accepted (#{quebec} in Quebec for pay that varies), #{by_library + by_adapter} refused by both " <>
         "(#{by_library} by the library, #{by_adapter} by the adapter), #{length(bad)} differ"
     )
 
     assert bad == [], "#{length(bad)} of #{cases} requests differ\n#{bad |> Enum.reverse() |> Enum.take(15) |> Enum.join("\n")}"
-    assert accepted * 5 > cases, "too few requests were accepted to test much: #{accepted} of #{cases}"
+    assert accepted * 10 > cases * 7, "too few requests were accepted to test much: #{accepted} of #{cases}"
   end
 end
